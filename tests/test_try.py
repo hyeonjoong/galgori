@@ -72,6 +72,23 @@ def test_hook_that_needs_other_project_files_is_not_called_broken(galgori, scrip
     assert f"does not copy: {needed}." in found["needs-project-files"]["message"]
 
 
+def test_fault_is_shown_when_the_script_only_mentions_a_project_folder(galgori, script):
+    """The words of the script count only when the hook failed without a word on stdout or stderr."""
+    (script.project / "src").mkdir()
+    code, ran, found = one(galgori, script, "PreToolUse", script("print('Blocked: src is frozen'); sys.exit(2)\n"), matcher="Bash")
+    assert (code, ran["effects"]["ordinary"], list(found)) == (0, "block", ["block-silent"])
+    answer = "{'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny'}}"
+    code, ran, found = one(galgori, script, "PreToolUse", script(f"print('checking src'); print(json.dumps({answer}))\n"), matcher="Bash")
+    assert (code, ran["effects"]["ordinary"], found["output-mixed"]["level"]) == (1, "fail", "error")
+
+
+def test_one_fault_is_counted_once(galgori, script):
+    handler = script("print(json.dumps({'permissionDecision': 'deny'}))\n")
+    _, result = galgori("try", {"PreToolUse": [{"matcher": "Bash", "hooks": [handler]}]}, "--yes-run", "--repeat", "1", project=script.project)
+    assert result["counts"] == {"error": 1, "warn": 0, "note": 0}
+    assert result["hooks"][0]["findings"][0]["inputs"] == ["ordinary", "korean and emoji", "very long text", "unknown fields"]
+
+
 def test_file_that_is_missing_everywhere_is_an_error(galgori, script):
     code, ran, found = one(galgori, script, "PreToolUse", script("open('config/policy.json')\n"), matcher="Bash")
     assert (code, ran["effects"]["ordinary"], found["exit-other"]["level"]) == (1, "fail", "error")

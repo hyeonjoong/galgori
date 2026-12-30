@@ -154,6 +154,26 @@ def test_quotes_and_words():
     assert tokens("a|b && c 'd e'") == ["a", "|", "b", "&&", "c", "d e"]
 
 
+@pytest.mark.parametrize(
+    ("handler", "expected"),
+    [
+        ({"command": "Write-Output 'it''s'", "shell": "powershell"}, []),
+        ({"command": "# don't touch this\necho hello"}, []),
+        ({"command": "# don't touch this\nno-such-program-here"}, ["command-not-found"]),
+        ({"command": "cat <<'EOF'\nit's fine\nEOF"}, []),
+        ({"command": "echo hello # it's fine"}, []),
+        ({"command": "env -u FOO echo hello"}, []),
+        ({"command": "env FOO=1 no-such-program-here"}, ["command-not-found"]),
+        ({"command": "f() { cat > /dev/null; }; f"}, []),
+        ({"command": "echo 'open"}, ["command-quotes"]),
+        ({"type": ["command"]}, ["handler-type"]),
+    ],
+)
+def test_commands_that_cannot_be_read_are_not_called_broken(galgori, handler, expected):
+    _, result = galgori("look", {"PreToolUse": group("Bash", **handler)})
+    assert codes(result) == expected
+
+
 def test_counts_exit_codes_and_text(tmp_path, capsys):
     file = tmp_path / "s.json"
     file.write_text(json.dumps({"hooks": {"Stop": group("Bash"), "Stopp": group()}}), encoding="utf-8")

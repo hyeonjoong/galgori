@@ -87,7 +87,7 @@ def _some(names: list[str]) -> str:
 
 def check_fields(hook: Hook) -> None:
     kind, handler = hook.handler.get("type"), hook.handler
-    if kind not in spec.HANDLER_TYPES:
+    if not isinstance(kind, str) or kind not in spec.HANDLER_TYPES:
         hook.add("error", "handler-type", f'The type is {kind!r}. It must be one of {", ".join(sorted(spec.HANDLER_TYPES))}.', 'For a program use "type": "command".')
     if "if" in handler and hook.event in spec.EVENTS and hook.event not in spec.IF_EVENTS:
         hook.add("error", "if-never", f'A hook with "if" does not run on {hook.event}. The field works on tool events only.', 'Remove "if" and test the condition inside the hook.')
@@ -102,10 +102,15 @@ def check_fields(hook: Hook) -> None:
         hook.add("note", "async-cannot-block", f"This hook runs in the background, so it cannot stop anything on {hook.event}.", 'Remove "async" if it is meant to block.')
 
 
+def without_comments(command: str) -> str:
+    """The command without lines that are only a comment. An apostrophe in a comment is not a quote."""
+    return re.sub(r"(?m)^[ \t]*#.*$", "", command).strip()
+
+
 def tokens(command: str) -> list[str] | None:
     """Words of a shell line, with operators as words of their own. None if quotes do not close."""
     try:
-        lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(without_comments(command).replace("\n", " ; "), posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         lexer.commenters = ""
         return list(lexer)
@@ -114,7 +119,7 @@ def tokens(command: str) -> list[str] | None:
 
 
 def first_command(hook: Hook) -> tuple[list[str], list[str]]:
-    """Leading assignments and the words of the first simple command."""
+    """Leading assignments and the words of the first simple command. No words if it cannot be told which program that is."""
     args = hook.handler.get("args")
     if isinstance(args, list):
         return [], [hook.command, *(str(a) for a in args)]
@@ -122,7 +127,11 @@ def first_command(hook: Hook) -> tuple[list[str], list[str]]:
     before: list[str] = []
     while words and (ASSIGN.match(words[0]) or os.path.basename(words[0]) == "env"):
         before.append(words.pop(0))
+    if before and os.path.basename(before[-1]) == "env" and words and words[0].startswith("-"):
+        return before, []  # options of env, some of which take a value
     end = next((i for i, w in enumerate(words) if w and set(w) <= set("|&;()<>")), len(words))
+    if end < len(words) and words[end].startswith("()"):
+        return before, []  # a shell function is defined here
     return before, words[:end]
 
 
@@ -150,11 +159,15 @@ def check_command(hook: Hook, project: Path) -> None:
     if not isinstance(command, str) or not command.strip():
         hook.add("error", "command-missing", 'There is no "command" to run.')
         return
+    if args is None and hook.handler.get("shell") == "powershell":
+        return  # the checks below read the line as sh does
     if args is None:
         if tokens(command) is None:
+            if "#" in command or "<<" in command:
+                return  # the open quote may be in a comment or in the text of a here-document
             hook.add("error", "command-quotes", "A quote in the command is never closed, so the shell cannot read it.")
             return
-        if unquoted_placeholder(command):
+        if unquoted_placeholder(without_comments(command)):
             hook.add("warn", "path-unquoted", "A path variable is not in double quotes. The hook breaks in a folder with a space in its name.",
                      'Write "\\"$CLAUDE_PROJECT_DIR\\"/..." or move the path into "args", which needs no quotes.')
     elif not is_path(command) and re.search(r"\s", command):

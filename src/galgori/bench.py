@@ -82,8 +82,9 @@ def make_project(parent: Path, name: str, hook: Hook, project: Path) -> Path:
 
 def not_copied(hook: Hook, done: Run, folder: Path, project: Path) -> list[str]:
     """Files of the real project that a failed run names and that the temporary project does not have."""
-    lines = [line for line in done.err[:100_000].splitlines() if NOT_THERE.search(line)]
-    if not done.err.strip():  # it failed without a word, so look at what the script mentions
+    said = done.err if done.err.strip() else done.out
+    lines = [line for line in said[:100_000].splitlines() if NOT_THERE.search(line)]
+    if not said.strip():  # it failed without a word, so look at what the script mentions
         for word in _words(hook):
             script = folder / re.sub(r"^\$(?:\{CLAUDE_PROJECT_DIR\}|CLAUDE_PROJECT_DIR)[/\\]", "", word)
             if script.is_file() and script.is_relative_to(folder):
@@ -230,6 +231,9 @@ def try_hook(hook: Hook, project: Path, repeat: int = 5, cap: float = 10.0) -> d
 
     def note(name: str, verdict: Verdict, level: str | None = None) -> None:
         for own, code, message, fix in verdict.problems:
+            if (own, code, message, fix) in base.problems:  # the same fault as on ordinary input, so the same level
+                hook.add(own, code, message, fix, [name])
+                continue
             seen = next((f for f in hook.findings if f.code == code == "script-missing"), None)
             if seen:
                 seen.inputs.append(name)
